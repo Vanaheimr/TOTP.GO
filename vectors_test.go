@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -330,6 +331,81 @@ func TestVendoredHTTPHeaderVectors(t *testing.T) {
 			var hdrErr *totp.HeaderError
 			if !errors.As(err, &hdrErr) {
 				t.Fatalf("expected *totp.HeaderError, got %v", err)
+			}
+		})
+	}
+}
+
+func TestVendoredConfigVectors(t *testing.T) {
+	var file struct {
+		Vectors []struct {
+			ID       string         `json:"id"`
+			JSON     string         `json:"json"`
+			Expected map[string]any `json:"expected"`
+		} `json:"vectors"`
+	}
+	loadVendoredJSON(t, "totp-config-vectors.json", &file)
+	if len(file.Vectors) < 10 {
+		t.Fatalf("expected at least 10 config vectors, got %d", len(file.Vectors))
+	}
+
+	for _, v := range file.Vectors {
+		t.Run(v.ID, func(t *testing.T) {
+			cfg, err := totp.ParseConfigJSON(v.JSON)
+			if v.Expected == nil {
+				if err == nil {
+					t.Fatalf("expected error for %q, got %+v", v.JSON, cfg)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseConfigJSON failed: %v", err)
+			}
+			raw, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatalf("Marshal failed: %v", err)
+			}
+			var actual map[string]any
+			if err := json.Unmarshal(raw, &actual); err != nil {
+				t.Fatalf("Unmarshal failed: %v", err)
+			}
+			if !reflect.DeepEqual(actual, v.Expected) {
+				t.Errorf("got %v, want %v", actual, v.Expected)
+			}
+		})
+	}
+}
+
+func TestVendoredURLTemplateAndOCPPV1Vectors(t *testing.T) {
+	type urlVector struct {
+		ID        string                 `json:"id"`
+		Template  string                 `json:"template"`
+		Expected  string                 `json:"expected"`
+		Params    totp.URLTemplateValues `json:"params"`
+		Config    json.RawMessage        `json:"config"`
+		Timestamp int64                  `json:"timestamp"`
+	}
+	var urlFile, ocppFile struct {
+		Vectors []urlVector `json:"vectors"`
+	}
+	loadVendoredJSON(t, "totp-url-template-vectors.json", &urlFile)
+	loadVendoredJSON(t, "totp-ocpp-v1-vectors.json", &ocppFile)
+	if len(urlFile.Vectors) < 3 || len(ocppFile.Vectors) < 2 {
+		t.Fatalf("unexpected vector counts: url=%d ocpp=%d", len(urlFile.Vectors), len(ocppFile.Vectors))
+	}
+
+	for _, v := range append(urlFile.Vectors, ocppFile.Vectors...) {
+		t.Run(v.ID, func(t *testing.T) {
+			cfg, err := totp.ParseConfigJSON(string(v.Config))
+			if err != nil {
+				t.Fatalf("ParseConfigJSON failed: %v", err)
+			}
+			res, err := totp.GenerateURLAt(v.Template, cfg.ToOptions(), v.Timestamp, &v.Params)
+			if err != nil {
+				t.Fatalf("GenerateURLAt failed: %v", err)
+			}
+			if res.Current != v.Expected {
+				t.Errorf("URL = %q, want %q", res.Current, v.Expected)
 			}
 		})
 	}
